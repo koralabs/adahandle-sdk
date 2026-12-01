@@ -2,8 +2,6 @@ const path = require('path');
 const webpack = require('webpack');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
 
-const dotenv = require("dotenv");
-const env = dotenv.config().parsed
 
 module.exports = {
     mode: 'development',
@@ -62,9 +60,6 @@ module.exports = {
     },
 
     plugins: [
-        new webpack.DefinePlugin({
-            'BLOCKFROST_PROJECT_ID': JSON.stringify(env.BLOCKFROST_PROJECT_ID),
-        }),
         new webpack.ProvidePlugin({
             Buffer: ["buffer", "Buffer"]
         }),

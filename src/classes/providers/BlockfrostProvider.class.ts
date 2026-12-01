@@ -1,5 +1,5 @@
 import { IHandle } from '@koralabs/handles-public-api-interfaces';
-import fetch from 'cross-fetch';
+import { demeterRequest } from './demeterRequest';
 import type { components } from '@blockfrost/openapi';
 
 import { HandleClient } from '../HandleClient.class';
@@ -12,32 +12,31 @@ export type BlockfrostHandle =
       })
     | (Partial<IHandle> & { [key: string]: any });
 
-/**
- * BlockfrostProvider class that extends HandleClientProvider and
- * provides methods to interact with the Handle.me API.
- *
- * @extends {HandleClientProvider}
- */
-export class BlockfrostProvider extends HandleClientProvider<BlockfrostHandle> {
-    public apiUrl: string;
+/** Demeter's Blockfrost-compatible REST API, for server-side use only. */
+export class DemeterProvider extends HandleClientProvider<BlockfrostHandle> {
+    private readonly headers: Headers;
+    private readonly origin: string;
+    public get apiUrl(): string { return this.origin; }
 
-    /** Request headers for the API. */
-    private headers = new Headers({
-        'Content-Type': 'application/json'
-    });
-
-    /** Name of the API key header. */
-    private API_KEY_NAME = 'project_id';
-
-    /**
-     * Creates an instance of the KoraLabsProvider.
-     *
-     * @param {string} [projectId] - Optional API key for the Handle.me API.
-     */
-    constructor(public network: HandleClientContext, projectId: string) {
+    constructor(public readonly network: HandleClientContext, apiKey: string) {
         super();
-        this.apiUrl = `https://cardano-${HandleClientContext[network].toLowerCase()}.blockfrost.io/api/v0`;
-        this.headers.append(this.API_KEY_NAME, projectId);
+        if (typeof window !== 'undefined') throw new Error('DemeterProvider is server-only; use KoraLabsProvider in browsers.');
+        const origins: Partial<Record<HandleClientContext, string>> = {
+            [HandleClientContext.MAINNET]: 'https://cardano-mainnet.blockfrost-m1.dmtr.host',
+            [HandleClientContext.PREVIEW]: 'https://cardano-preview.blockfrost-m1.dmtr.host'
+        };
+        const origin = origins[network];
+        if (!origin) throw new Error('Unsupported Demeter network');
+        if (!apiKey || !apiKey.trim()) throw new Error('A Demeter API key is required');
+        if (/^(mainnet|preview|preprod)[a-zA-Z0-9]{32}$/.test(apiKey)) {
+            throw new Error('A Blockfrost project ID cannot be used as a Demeter key');
+        }
+        this.origin = origin;
+        this.headers = new Headers({ 'dmtr-api-key': apiKey, 'Content-Type': 'application/json' });
+    }
+
+    private async request<T>(path: string): Promise<T> {
+        return demeterRequest<T>(this.origin, path, this.headers);
     }
 
     /**
@@ -47,112 +46,49 @@ export class BlockfrostProvider extends HandleClientProvider<BlockfrostHandle> {
      * @returns {Promise<string>} - A promise that resolves to the Cardano address.
      */
     getCardanoAddress = async (handle: HEX): Promise<string> => {
+        const asset = this.asset(handle);
         if (HandleClient.isCIP68(handle)) {
-            const { onchain_metadata } = await this.__handleResponse<BlockfrostHandle>(
-                fetch(
-                    `${this.apiUrl}/assets/${HandleClient.policyIds[this.network][0]}${HandleClient.getEncodedName(
-                        handle
-                    )}`,
-                    {
-                        headers: this.headers
-                    }
-                ),
-                HandleClient.getNormalizedName(handle)
-            );
-
-            if (onchain_metadata) {
-                return (onchain_metadata as unknown as IHandle).resolved_addresses.ada;
-            }
+            const data = await this.request<BlockfrostHandle>(`/assets/${asset}`);
+            const ada = (data.onchain_metadata as unknown as IHandle | undefined)?.resolved_addresses?.ada;
+            if (ada) return ada;
         }
-
-        const [{ address }] = await this.__handleResponse<components['schemas']['asset_addresses']>(
-            fetch(
-                `${this.apiUrl}/assets/${HandleClient.policyIds[this.network][0]}${HandleClient.getEncodedName(
-                    handle
-                )}/addresses`,
-                {}
-            ),
-            HandleClient.getNormalizedName(handle)
-        );
-
-        return address;
+        const addresses = await this.request<components['schemas']['asset_addresses']>(`/assets/${asset}/addresses`);
+        return addresses[0].address;
     };
 
-    /**
-     * Retrieves the Bitcoin address for a given handle.
-     *
-     * @param {HEX} handle - The handle to lookup.
-     * @returns {Promise<string|undefined>} - A promise that resolves to the Bitcoin address, or undefined if not found.
-     */
     getBitcoinAddress = async (handle: HEX): Promise<string | undefined> => {
-        if (HandleClient.isCIP68(handle)) {
-            const { onchain_metadata } = await this.__handleResponse<BlockfrostHandle>(
-                fetch(`${this.apiUrl}/assets/${HandleClient.policyIds[this.network][0]}${handle.value}`, {
-                    headers: this.headers
-                }),
-                HandleClient.getNormalizedName(handle)
-            );
-
-            if (onchain_metadata) {
-                return (onchain_metadata as unknown as IHandle).resolved_addresses?.btc;
-            }
-        }
-
-        return undefined;
+        if (!HandleClient.isCIP68(handle)) return undefined;
+        const data = await this.request<BlockfrostHandle>(`/assets/${this.asset(handle)}`);
+        return (data.onchain_metadata as unknown as IHandle | undefined)?.resolved_addresses?.btc;
     };
 
-    /**
-     * Retrieves the Ethereum address for a given handle.
-     *
-     * @param {HEX} handle - The handle to lookup.
-     * @returns {Promise<string|undefined>} - A promise that resolves to the Ethereum address, or undefined if not found.
-     */
     getEthereumAddress = async (handle: HEX): Promise<string | undefined> => {
-        if (HandleClient.isCIP68(handle)) {
-            const { onchain_metadata } = await this.__handleResponse<BlockfrostHandle>(
-                fetch(`${this.apiUrl}/assets/${HandleClient.policyIds[this.network][0]}${handle.value}`, {
-                    headers: this.headers
-                }),
-                HandleClient.getNormalizedName(handle)
-            );
-
-            if (onchain_metadata) {
-                return (onchain_metadata as unknown as IHandle).resolved_addresses?.eth;
-            }
-        }
-
-        return undefined;
+        if (!HandleClient.isCIP68(handle)) return undefined;
+        const data = await this.request<BlockfrostHandle>(`/assets/${this.asset(handle)}`);
+        return (data.onchain_metadata as unknown as IHandle | undefined)?.resolved_addresses?.eth;
     };
 
-    /**
-     * Retrieves all data associated with a given handle.
-     *
-     * @param {HEX} handle - The handle to lookup.
-     * @returns {Promise<BlockfrostHandle | IHandle>} - A promise that resolves to the handle data.
-     */
     getAllData = async (handle: HEX): Promise<BlockfrostHandle> => {
-        const data = await this.__handleResponse<BlockfrostHandle>(
-            fetch(`${this.apiUrl}/assets/${HandleClient.policyIds[this.network][0]}${handle.value}`, {
-                headers: this.headers
-            }),
-            HandleClient.getNormalizedName(handle)
-        );
-
-        let result: BlockfrostHandle = {
+        const asset = this.asset(handle);
+        const data = await this.request<BlockfrostHandle>(`/assets/${asset}`);
+        const result: BlockfrostHandle = {
             ...(data?.onchain_metadata as unknown as Partial<IHandle>),
             ...(data?.metadata as {})
         };
-
-        if (!result?.resolved_addresses) {
-            const addresses = await this.__handleResponse<components['schemas']['asset_addresses']>(
-                fetch(`${this.apiUrl}/assets/${HandleClient.policyIds[this.network][0]}${handle.value}/addresses`, {
-                    headers: this.headers
-                }),
-                HandleClient.getNormalizedName(handle)
-            );
+        if (!result.resolved_addresses) {
+            const addresses = await this.request<components['schemas']['asset_addresses']>(`/assets/${asset}/addresses`);
             result.address = addresses?.[0]?.address;
         }
-
         return result;
     };
+
+    private asset(handle: HEX): string {
+        HandleClient.getNormalizedName(handle);
+        return `${HandleClient.policyIds[this.network][0]}${handle.value}`;
+    }
+
 }
+
+/** @deprecated Use DemeterProvider with a Demeter key, not a Blockfrost project ID. */
+export class BlockfrostProvider extends DemeterProvider {}
+export type DemeterHandle = BlockfrostHandle;
