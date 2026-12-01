@@ -17,11 +17,21 @@ jest.mock('cross-fetch', () => ({
 let server: Server;
 let requests: { url?: string; key?: string | string[]; project?: string | string[] }[] = [];
 let rateLimit = false;
+let mode: 'normal' | 'redirect' | 'signals' | 'headers' | 'broken-body' = 'normal';
 beforeAll(async () => {
     server = createServer((req, res) => {
         requests.push({ url: req.url, key: req.headers['dmtr-api-key'], project: req.headers.project_id });
         res.setHeader('content-type', 'application/json');
-        if (rateLimit) {
+        if (mode === 'redirect') {
+            res.writeHead(302, { location: `http://127.0.0.1:${port}/credential-sink` });
+            res.end();
+        } else if (mode === 'signals' || mode === 'headers') {
+            res.writeHead(429, { 'retry-after': '2', 'x-ratelimit-reset-after': '3', 'ratelimit-reset': '5', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 4) });
+            res.end(JSON.stringify(mode === 'signals' ? { retry_after: 6, error: { details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '8s' }] } } : {}));
+        } else if (mode === 'broken-body') {
+            res.writeHead(429, { 'retry-after': '4', 'content-encoding': 'gzip' });
+            res.end('not gzip');
+        } else if (rateLimit) {
             res.writeHead(429, { 'retry-after': '1' });
             res.end(JSON.stringify({ error: 'rate limited' }));
         } else if (req.url?.endsWith('/addresses')) {
@@ -34,7 +44,7 @@ beforeAll(async () => {
     port = (server.address() as any).port;
 });
 afterAll(async () => { await new Promise<void>((resolve) => server.close(() => resolve())); });
-beforeEach(() => { requests = []; requestedOrigins = []; });
+beforeEach(() => { requests = []; requestedOrigins = []; mode = 'normal'; });
 
 it('resolves CIP-68 data and CIP-25 owner using authenticated network-specific REST requests', async () => {
     const provider = new DemeterProvider(HandleClientContext.MAINNET, 'test-secret');
@@ -58,6 +68,49 @@ it('resolves CIP-68 data and CIP-25 owner using authenticated network-specific R
     (global as any).window = {};
     try { expect(() => new DemeterProvider(HandleClientContext.MAINNET, 'key')).toThrow('server-only'); }
     finally { delete (global as any).window; }
+});
+
+it('refuses redirects before credentials can be forwarded to the target', async () => {
+    mode = 'redirect';
+    const provider = new DemeterProvider(HandleClientContext.MAINNET, 'secret');
+    await expect(provider.getCardanoAddress({ value: '6162' })).rejects.toThrow('redirect refused');
+    expect(requests).toHaveLength(1);
+    expect(requests[0].key).toBe('secret');
+    expect(requests[0].url).not.toBe('/credential-sink');
+});
+
+it('honors the longest header or body delay across providers, including RetryInfo', async () => {
+    let now = Date.now() - 20000;
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+        mode = 'signals';
+        const provider = new DemeterProvider(HandleClientContext.PREVIEW, 'key');
+        await expect(provider.getCardanoAddress({ value: '6162' })).rejects.toMatchObject({ retryAfterMs: 8000 });
+        now += 7000;
+        await expect(new DemeterProvider(HandleClientContext.MAINNET, 'key').getCardanoAddress({ value: '6162' })).rejects.toMatchObject({ retryAfterMs: 1000 });
+        expect(requests).toHaveLength(1);
+        now += 1000;
+        mode = 'headers';
+        await expect(provider.getCardanoAddress({ value: '6162' })).rejects.toMatchObject({ retryAfterMs: 5000 });
+        now += 5000;
+        mode = 'normal';
+        expect(await provider.getCardanoAddress({ value: '6162' })).toBe('addr_owner');
+    } finally { clock.mockRestore(); }
+});
+
+it('remembers response headers even when reading the body fails', async () => {
+    let now = Date.now() - 5000;
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+        mode = 'broken-body';
+        const provider = new DemeterProvider(HandleClientContext.PREVIEW, 'key');
+        await expect(provider.getCardanoAddress({ value: '6162' })).rejects.toThrow();
+        mode = 'normal';
+        await expect(provider.getCardanoAddress({ value: '6162' })).rejects.toMatchObject({ retryAfterMs: 4000 });
+        expect(requests).toHaveLength(1);
+        now += 4000;
+        expect(await provider.getCardanoAddress({ value: '6162' })).toBe('addr_owner');
+    } finally { clock.mockRestore(); }
 });
 
 it('propagates rate limits and blocks another provider until the indicated delay', async () => {

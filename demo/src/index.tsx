@@ -55,6 +55,7 @@ const App: FC = () => {
                     onClick={() => {
                         setHandleName('');
                         setKoraResult(undefined);
+                        setPersonalizedResult(undefined);
                     }}
                 />
                 <label htmlFor="cip68">Use CIP-68?</label>
