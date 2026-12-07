@@ -49,13 +49,14 @@ beforeEach(() => { requests = []; requestedOrigins = []; mode = 'normal'; });
 it('resolves CIP-68 data and CIP-25 owner using authenticated network-specific REST requests', async () => {
     const provider = new DemeterProvider(HandleClientContext.MAINNET, 'test-secret');
     const cip68 = { value: '000de140616263' };
-    expect(await provider.getCardanoAddress(cip68)).toBe('addr_resolved');
+    // The holder is the resolved ADA address: Blockfrost never puts the datum extra (resolved_addresses) in onchain_metadata.
+    expect(await provider.getCardanoAddress(cip68)).toBe('addr_owner');
     expect(await provider.getBitcoinAddress(cip68)).toBe('btc_address');
     expect(await provider.getAllData(cip68)).toEqual({ resolved_addresses: { ada: 'addr_resolved', btc: 'btc_address' } });
     expect(await provider.getCardanoAddress({ value: '616263' })).toBe('addr_owner');
     expect(requestedOrigins).toEqual(Array(4).fill('https://cardano-mainnet.blockfrost-m1.dmtr.host'));
     expect(requests.map((r) => r.url)).toEqual([
-        '/assets/f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a000de140616263',
+        '/assets/f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a000de140616263/addresses',
         '/assets/f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a000de140616263',
         '/assets/f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a000de140616263',
         '/assets/f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a616263/addresses'
@@ -79,7 +80,7 @@ it('refuses redirects before credentials can be forwarded to the target', async 
     expect(requests[0].url).not.toBe('/credential-sink');
 });
 
-it('honors the longest header or body delay across providers, including RetryInfo', async () => {
+it('honors the longest header or body delay across providers on the same network, including RetryInfo', async () => {
     let now = Date.now() - 20000;
     const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
     try {
@@ -87,7 +88,7 @@ it('honors the longest header or body delay across providers, including RetryInf
         const provider = new DemeterProvider(HandleClientContext.PREVIEW, 'key');
         await expect(provider.getCardanoAddress({ value: '6162' })).rejects.toMatchObject({ retryAfterMs: 8000 });
         now += 7000;
-        await expect(new DemeterProvider(HandleClientContext.MAINNET, 'key').getCardanoAddress({ value: '6162' })).rejects.toMatchObject({ retryAfterMs: 1000 });
+        await expect(new DemeterProvider(HandleClientContext.PREVIEW, 'key').getCardanoAddress({ value: '6162' })).rejects.toMatchObject({ retryAfterMs: 1000 });
         expect(requests).toHaveLength(1);
         now += 1000;
         mode = 'headers';

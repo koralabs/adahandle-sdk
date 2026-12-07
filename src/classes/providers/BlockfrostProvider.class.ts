@@ -1,5 +1,5 @@
 import { IHandle } from '@koralabs/handles-public-api-interfaces';
-import { demeterRequest } from './demeterRequest';
+import { DemeterRequestError, demeterRequest } from './demeterRequest';
 import type { components } from '@blockfrost/openapi';
 
 import { HandleClient } from '../HandleClient.class';
@@ -26,7 +26,11 @@ export class DemeterProvider extends HandleClientProvider<BlockfrostHandle> {
             [HandleClientContext.PREVIEW]: 'https://cardano-preview.blockfrost-m1.dmtr.host'
         };
         const origin = origins[network];
-        if (!origin) throw new Error('Unsupported Demeter network');
+        if (!origin) {
+            throw new Error(
+                'Unsupported network for DemeterProvider: use HandleClientContext.MAINNET or HandleClientContext.PREVIEW (preprod is not supported).'
+            );
+        }
         if (!apiKey || !apiKey.trim()) throw new Error('A Demeter API key is required');
         if (/^(mainnet|preview|preprod)[a-zA-Z0-9]{32}$/.test(apiKey)) {
             throw new Error('A Blockfrost project ID cannot be used as a Demeter key');
@@ -40,47 +44,61 @@ export class DemeterProvider extends HandleClientProvider<BlockfrostHandle> {
     }
 
     /**
-     * Retrieves the Cardano address for a given handle.
+     * Retrieves the Cardano address holding the Handle (from `/assets/{asset}/addresses`).
+     *
+     * Blockfrost's `onchain_metadata` carries only CIP-68 datum field 0 (name, image, ...). A Handle's
+     * `resolved_addresses` live in the datum's extra field, which Blockfrost returns only as CBOR
+     * (`onchain_metadata_extra`), so the holder address is the resolved ADA address here.
      *
      * @param {HEX} handle - The handle to lookup.
      * @returns {Promise<string>} - A promise that resolves to the Cardano address.
+     * @throws {DemeterRequestError} status 404 when the Handle does not exist or has been burned.
      */
-    getCardanoAddress = async (handle: HEX): Promise<string> => {
-        const asset = this.asset(handle);
-        if (HandleClient.isCIP68(handle)) {
-            const data = await this.request<BlockfrostHandle>(`/assets/${asset}`);
-            const ada = (data.onchain_metadata as unknown as IHandle | undefined)?.resolved_addresses?.ada;
-            if (ada) return ada;
-        }
-        const addresses = await this.request<components['schemas']['asset_addresses']>(`/assets/${asset}/addresses`);
-        return addresses[0].address;
-    };
+    getCardanoAddress = async (handle: HEX): Promise<string> => this.holder(this.asset(handle));
 
+    /**
+     * Returns `resolved_addresses.btc` only if it appears in `onchain_metadata`. Personalized (CIP-68
+     * extra) addresses are not decoded by this provider; use `KoraLabsProvider` for BTC/ETH addresses.
+     */
     getBitcoinAddress = async (handle: HEX): Promise<string | undefined> => {
         if (!HandleClient.isCIP68(handle)) return undefined;
-        const data = await this.request<BlockfrostHandle>(`/assets/${this.asset(handle)}`);
+        const data = await this.assetInfo(this.asset(handle));
         return (data.onchain_metadata as unknown as IHandle | undefined)?.resolved_addresses?.btc;
     };
 
+    /** See `getBitcoinAddress`: ETH addresses in the CIP-68 extra field are not decoded by this provider. */
     getEthereumAddress = async (handle: HEX): Promise<string | undefined> => {
         if (!HandleClient.isCIP68(handle)) return undefined;
-        const data = await this.request<BlockfrostHandle>(`/assets/${this.asset(handle)}`);
+        const data = await this.assetInfo(this.asset(handle));
         return (data.onchain_metadata as unknown as IHandle | undefined)?.resolved_addresses?.eth;
     };
 
+    /** `onchain_metadata` and off-chain `metadata` merged, plus `address` (the holder) when no resolved addresses are present. */
     getAllData = async (handle: HEX): Promise<BlockfrostHandle> => {
         const asset = this.asset(handle);
-        const data = await this.request<BlockfrostHandle>(`/assets/${asset}`);
+        const data = await this.assetInfo(asset);
         const result: BlockfrostHandle = {
-            ...(data?.onchain_metadata as unknown as Partial<IHandle>),
-            ...(data?.metadata as {})
+            ...(data.onchain_metadata as unknown as Partial<IHandle>),
+            ...(data.metadata as {})
         };
-        if (!result.resolved_addresses) {
-            const addresses = await this.request<components['schemas']['asset_addresses']>(`/assets/${asset}/addresses`);
-            result.address = addresses?.[0]?.address;
-        }
+        if (!result.resolved_addresses) result.address = await this.holder(asset);
         return result;
     };
+
+    private async assetInfo(asset: string): Promise<components['schemas']['asset']> {
+        const data = await this.request<components['schemas']['asset']>(`/assets/${asset}`);
+        if (String(data?.quantity) === '0') throw notFound();
+        return data;
+    }
+
+    private async holder(asset: string): Promise<string> {
+        // An NFT has at most one holder, so the first page (default count=100) is enough.
+        const addresses = await this.request<components['schemas']['asset_addresses']>(`/assets/${asset}/addresses`);
+        if (!Array.isArray(addresses)) throw new DemeterRequestError('Demeter returned an unexpected asset addresses response', 200);
+        const held = addresses.find((entry) => typeof entry?.address === 'string' && entry.quantity !== '0');
+        if (!held) throw notFound();
+        return held.address;
+    }
 
     private asset(handle: HEX): string {
         HandleClient.getNormalizedName(handle);
@@ -88,6 +106,9 @@ export class DemeterProvider extends HandleClientProvider<BlockfrostHandle> {
     }
 
 }
+
+const notFound = () =>
+    new DemeterRequestError('Handle not found', 404, { status_code: 404, error: 'Not Found', message: 'Handle not found' });
 
 /** @deprecated Use DemeterProvider with a Demeter key, not a Blockfrost project ID. */
 export class BlockfrostProvider extends DemeterProvider {}

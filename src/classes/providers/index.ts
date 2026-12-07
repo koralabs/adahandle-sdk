@@ -2,4 +2,4 @@ export { HandleClientProvider } from './HandleClientProvider.abstract.class';
 export { KoraLabsProvider } from './KoraLabsProvider.class';
 
 export { DemeterProvider, DemeterHandle, BlockfrostProvider, BlockfrostHandle } from './BlockfrostProvider.class';
-export { DemeterRateLimitError } from './demeterRequest';
+export { DemeterRateLimitError, DemeterRequestError, DemeterErrorBody } from './demeterRequest';

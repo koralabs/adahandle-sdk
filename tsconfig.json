@@ -9,5 +9,5 @@
         "strict": true,
         "skipLibCheck": true
     },
-    "exclude": ["node_modules", "lib", "demo"]
+    "exclude": ["node_modules", "lib", "demo", "src/__tests__"]
 }
