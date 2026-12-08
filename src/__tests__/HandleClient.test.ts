@@ -70,31 +70,30 @@ describe('HandleClient', () => {
 
     it('should have getPolicyIdsByContext method', () => {
         expect(client).toHaveProperty('getPolicyIdsByContext');
-        expect(client.getPolicyIdsByContext(HandleClientContext.PREVIEW)).toEqual([
-            '8d18d786e92776c824607fd8e193ec535c79dc61ea2405ddf3b09fe3'
-        ]);
-        expect(client.getPolicyIdsByContext(HandleClientContext.MAINNET)).toEqual([
-            'f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a'
-        ]);
+        expect(client.getPolicyIdsByContext(HandleClientContext.PREVIEW)).toEqual(['f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a', '6c32db33a422e0bc2cb535bb850b5a6e9a9572222056d6ddc9cbc26e']);
+        expect(client.getPolicyIdsByContext(HandleClientContext.MAINNET)).toEqual(['f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a', '6c32db33a422e0bc2cb535bb850b5a6e9a9572222056d6ddc9cbc26e']);
     });
 
     it('should have getActivePolicyIds method', () => {
         expect(client).toHaveProperty('getActivePolicyIds');
         client.setContext(HandleClientContext.MAINNET);
-        expect(client.getActivePolicyIds()).toEqual(['f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a']);
+        expect(client.getActivePolicyIds()).toEqual(['f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a', '6c32db33a422e0bc2cb535bb850b5a6e9a9572222056d6ddc9cbc26e']);
         client.setContext(HandleClientContext.PREVIEW);
-        expect(client.getActivePolicyIds()).toEqual(['8d18d786e92776c824607fd8e193ec535c79dc61ea2405ddf3b09fe3']);
+        expect(client.getActivePolicyIds()).toEqual(['f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a', '6c32db33a422e0bc2cb535bb850b5a6e9a9572222056d6ddc9cbc26e']);
     });
 
     it('should have isADAHandle method', () => {
         expect(client).toHaveProperty('isADAHandle');
         expect(client.isADAHandle('blahblah')).toBeFalsy();
         expect(client.isADAHandle('f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a')).toEqual(true);
+        expect(client.isADAHandle('6c32db33a422e0bc2cb535bb850b5a6e9a9572222056d6ddc9cbc26e')).toEqual(true);
+        // The stale pre-2.0 preview id is not a Handle policy.
         expect(client.isADAHandle('8d18d786e92776c824607fd8e193ec535c79dc61ea2405ddf3b09fe3')).toEqual(false);
 
         client.setContext(HandleClientContext.PREVIEW);
-        expect(client.isADAHandle('f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a')).toEqual(false);
-        expect(client.isADAHandle('8d18d786e92776c824607fd8e193ec535c79dc61ea2405ddf3b09fe3')).toEqual(true);
+        expect(client.isADAHandle('f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a')).toEqual(true);
+        expect(client.isADAHandle('6c32db33a422e0bc2cb535bb850b5a6e9a9572222056d6ddc9cbc26e')).toEqual(true);
+        expect(client.isADAHandle('8d18d786e92776c824607fd8e193ec535c79dc61ea2405ddf3b09fe3')).toEqual(false);
     });
 
     it('should default to the KoraLabsProvider if none provided', async () => {

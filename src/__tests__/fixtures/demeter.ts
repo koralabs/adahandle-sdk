@@ -2,7 +2,10 @@
 // `asset_addresses`, and the documented `{ status_code, error, message }` error responses), which
 // Demeter's Blockfrost-compatible REST ports implement. Values are illustrative, not live data.
 
+/** The original Handle policy; the same id on mainnet and preview. */
 export const MAINNET_POLICY = 'f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a';
+/** The DeMi (decentralized minting) Handle policy, also the same on every network. */
+export const DEMI_POLICY = '6c32db33a422e0bc2cb535bb850b5a6e9a9572222056d6ddc9cbc26e';
 /** `$abc` as a CIP-68 (222) asset name. */
 export const CIP68_NAME = '000de140616263';
 /** `abc` as a CIP-25 asset name. */

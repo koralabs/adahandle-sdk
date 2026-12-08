@@ -2,7 +2,7 @@
 
 2.0 replaces hosted Blockfrost (blockfrost.io) with Demeter's Blockfrost-compatible REST API for server-side chain reads.
 
-**Who is affected:** only code that constructs `BlockfrostProvider`. In 1.x that class was not exported from the package root, so this means code that deep-imported `@koralabs/adahandle-sdk/classes/providers/BlockfrostProvider.class`. `KoraLabsProvider` (the public Handles API, and the right choice for browsers) and the `HandleClient` helpers are unchanged.
+**Who is affected:** only code that constructs `BlockfrostProvider`. In 1.x that class was not exported from the package root, so this means code that deep-imported `@koralabs/adahandle-sdk/classes/providers/BlockfrostProvider.class`. `KoraLabsProvider` (the public Handles API, and the right choice for browsers) is unchanged. Everyone gets the corrected Handle policy IDs (see [Policy IDs](#policy-ids)).
 
 ## Removed
 
@@ -68,6 +68,19 @@ These rejections apply to `DemeterProvider`/`BlockfrostProvider`. `KoraLabsProvi
 - `getCardanoAddress` returns the address that holds the Handle (`/assets/{asset}/addresses`), for both CIP-25 and CIP-68 Handles. This fixes 1.x, where CIP-68 lookups through `BlockfrostProvider` threw.
 - `getBitcoinAddress` / `getEthereumAddress` return `undefined` for Handles. Personalized `resolved_addresses` sit in the CIP-68 datum's extra field, which Blockfrost returns only as CBOR (`onchain_metadata_extra`), and this provider doesn't decode it. Use `KoraLabsProvider` for BTC/ETH addresses.
 - `getAllData` returns the asset's `onchain_metadata` (merged with off-chain registry `metadata`, if any) plus `address`, the holder.
+
+## Policy IDs
+
+`HandleClient.policyIds` now lists both Handle policies on both networks, original first:
+
+| Network | 1.x | 2.0 |
+| --- | --- | --- |
+| mainnet | `f0ff48bb…` | `f0ff48bb…`, `6c32db33…` (DeMi) |
+| preview | `8d18d786…` (wrong) | `f0ff48bb…`, `6c32db33…` (DeMi) |
+
+- The 1.x preview ID was stale. Preview Handles use the same `f0ff48bb…` policy as mainnet, so `isADAHandle` said no to real preview Handles, and any lookup by preview policy found nothing.
+- Handles minted through DeMi (decentralized minting) use the `6c32db33…` policy. `isADAHandle` now accepts it, and `DemeterProvider` tries the original policy first, then DeMi, when the first answers 404. A DeMi Handle costs one extra request.
+- `getPolicyIdsByContext` and `getActivePolicyIds` now return two IDs. Code that read only `[0]` still gets the original policy but misses DeMi Handles.
 
 ## Consumers in the koralabs org
 

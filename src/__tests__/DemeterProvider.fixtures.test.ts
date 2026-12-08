@@ -82,6 +82,39 @@ describe('resolved Handle with metadata', () => {
     });
 });
 
+describe('Handle policies', () => {
+    const demiPath = (name: string) => `/assets/${fx.DEMI_POLICY}${name}`;
+
+    it('looks preview Handles up under the shared Handle policy, not the stale 8d18d786 id', async () => {
+        routes[`${assetPath(fx.CIP68_NAME)}/addresses`] = json(200, fx.assetAddresses);
+        const provider = new DemeterProvider(HandleClientContext.PREVIEW, 'fixture-key');
+        expect(await provider.getCardanoAddress({ value: fx.CIP68_NAME })).toBe(fx.HOLDER);
+        expect(seen).toEqual([{ origin: 'https://cardano-preview.blockfrost-m1.dmtr.host', path: `${assetPath(fx.CIP68_NAME)}/addresses`, key: 'fixture-key' }]);
+    });
+
+    it('falls back to the DeMi policy when the original policy has no such Handle', async () => {
+        routes[demiPath(fx.CIP68_NAME)] = json(200, { ...fx.cip68Asset, asset: `${fx.DEMI_POLICY}${fx.CIP68_NAME}`, policy_id: fx.DEMI_POLICY });
+        routes[`${demiPath(fx.CIP68_NAME)}/addresses`] = json(200, fx.assetAddresses);
+        const provider = mainnet();
+        expect(await provider.getCardanoAddress({ value: fx.CIP68_NAME })).toBe(fx.HOLDER);
+        expect(await provider.getAllData({ value: fx.CIP68_NAME })).toEqual({ ...fx.cip68Asset.onchain_metadata, address: fx.HOLDER });
+        expect(seen.map((s) => s.path)).toEqual([
+            `${assetPath(fx.CIP68_NAME)}/addresses`,
+            `${demiPath(fx.CIP68_NAME)}/addresses`,
+            assetPath(fx.CIP68_NAME),
+            demiPath(fx.CIP68_NAME),
+            `${demiPath(fx.CIP68_NAME)}/addresses`
+        ]);
+    });
+
+    it('does not fall back on errors other than 404', async () => {
+        routes[`${assetPath(fx.CIP68_NAME)}/addresses`] = json(403, fx.forbidden403);
+        routes[`${demiPath(fx.CIP68_NAME)}/addresses`] = json(200, fx.assetAddresses);
+        await expect(mainnet().getCardanoAddress({ value: fx.CIP68_NAME })).rejects.toMatchObject({ status: 403 });
+        expect(seen).toHaveLength(1);
+    });
+});
+
 describe('missing Handle', () => {
     it('rejects with a 404 DemeterRequestError carrying the Blockfrost error body', async () => {
         const provider = mainnet();
@@ -118,9 +151,9 @@ describe('429 rate limits', () => {
         expect(blocked.retryAfterMs).toBe(20000);
         expect(seen).toHaveLength(1);
 
-        // Another network's port is not blocked.
-        await expect(new DemeterProvider(HandleClientContext.PREVIEW, 'k').getCardanoAddress({ value: fx.CIP25_NAME })).rejects.toMatchObject({ status: 404 });
-        expect(seen).toHaveLength(2);
+        // Another network's port is not blocked (a 404 there tries both Handle policies).
+        await expect(new DemeterProvider(HandleClientContext.PREVIEW, 'k').getCardanoAddress({ value: fx.CIP68_NAME })).rejects.toMatchObject({ status: 404 });
+        expect(seen).toHaveLength(3);
 
         now += 20_000;
         routes[`${assetPath(fx.CIP25_NAME)}/addresses`] = json(200, fx.assetAddresses);

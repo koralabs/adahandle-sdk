@@ -54,7 +54,7 @@ export class DemeterProvider extends HandleClientProvider<BlockfrostHandle> {
      * @returns {Promise<string>} - A promise that resolves to the Cardano address.
      * @throws {DemeterRequestError} status 404 when the Handle does not exist or has been burned.
      */
-    getCardanoAddress = async (handle: HEX): Promise<string> => this.holder(this.asset(handle));
+    getCardanoAddress = async (handle: HEX): Promise<string> => this.acrossPolicies(handle, (asset) => this.holder(asset));
 
     /**
      * Returns `resolved_addresses.btc` only if it appears in `onchain_metadata`. Personalized (CIP-68
@@ -62,28 +62,43 @@ export class DemeterProvider extends HandleClientProvider<BlockfrostHandle> {
      */
     getBitcoinAddress = async (handle: HEX): Promise<string | undefined> => {
         if (!HandleClient.isCIP68(handle)) return undefined;
-        const data = await this.assetInfo(this.asset(handle));
+        const data = await this.acrossPolicies(handle, (asset) => this.assetInfo(asset));
         return (data.onchain_metadata as unknown as IHandle | undefined)?.resolved_addresses?.btc;
     };
 
     /** See `getBitcoinAddress`: ETH addresses in the CIP-68 extra field are not decoded by this provider. */
     getEthereumAddress = async (handle: HEX): Promise<string | undefined> => {
         if (!HandleClient.isCIP68(handle)) return undefined;
-        const data = await this.assetInfo(this.asset(handle));
+        const data = await this.acrossPolicies(handle, (asset) => this.assetInfo(asset));
         return (data.onchain_metadata as unknown as IHandle | undefined)?.resolved_addresses?.eth;
     };
 
     /** `onchain_metadata` and off-chain `metadata` merged, plus `address` (the holder) when no resolved addresses are present. */
-    getAllData = async (handle: HEX): Promise<BlockfrostHandle> => {
-        const asset = this.asset(handle);
-        const data = await this.assetInfo(asset);
-        const result: BlockfrostHandle = {
-            ...(data.onchain_metadata as unknown as Partial<IHandle>),
-            ...(data.metadata as {})
-        };
-        if (!result.resolved_addresses) result.address = await this.holder(asset);
-        return result;
-    };
+    getAllData = async (handle: HEX): Promise<BlockfrostHandle> =>
+        this.acrossPolicies(handle, async (asset) => {
+            const data = await this.assetInfo(asset);
+            const result: BlockfrostHandle = {
+                ...(data.onchain_metadata as unknown as Partial<IHandle>),
+                ...(data.metadata as {})
+            };
+            if (!result.resolved_addresses) result.address = await this.holder(asset);
+            return result;
+        });
+
+    /** Runs `lookup` under each Handle policy in order (original, then DeMi); a 404 moves on to the next policy. */
+    private async acrossPolicies<T>(handle: HEX, lookup: (asset: string) => Promise<T>): Promise<T> {
+        HandleClient.getNormalizedName(handle);
+        let missing: unknown;
+        for (const policy of HandleClient.policyIds[this.network]) {
+            try {
+                return await lookup(`${policy}${handle.value}`);
+            } catch (e) {
+                if (!(e instanceof DemeterRequestError && e.status === 404)) throw e;
+                missing ??= e; // report the original policy's answer (e.g. burned) rather than the fallback's
+            }
+        }
+        throw missing;
+    }
 
     private async assetInfo(asset: string): Promise<components['schemas']['asset']> {
         const data = await this.request<components['schemas']['asset']>(`/assets/${asset}`);
@@ -100,10 +115,6 @@ export class DemeterProvider extends HandleClientProvider<BlockfrostHandle> {
         return held.address;
     }
 
-    private asset(handle: HEX): string {
-        HandleClient.getNormalizedName(handle);
-        return `${HandleClient.policyIds[this.network][0]}${handle.value}`;
-    }
 
 }
 
