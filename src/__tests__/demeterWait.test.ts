@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import { createServer, Server } from 'http';
 import { DemeterProvider, DemeterRateLimitError } from '../classes/providers';
+import { HandleClient } from '../classes/HandleClient.class';
 import { HandleClientContext } from '../types';
 
 let port: number;
@@ -35,7 +36,8 @@ it('uses absolute resets and structured RetryInfo in a busy response without dis
     let now = 1_800_000_000_000;
     const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
     const a = new DemeterProvider(HandleClientContext.PREVIEW, 'synthetic-client-a');
-    const b = new DemeterProvider(HandleClientContext.MAINNET, 'synthetic-client-b');
+    // Same network: holds are per network (a stated Preview wait must not block Mainnet), so the sibling shares the origin.
+    const b = new DemeterProvider(HandleClientContext.PREVIEW, 'synthetic-client-b');
     const asset = { value: '616263' };
     try {
         const cases: { headers: Record<string, string>; body: object; duration: number }[] = [
@@ -50,11 +52,11 @@ it('uses absolute resets and structured RetryInfo in a busy response without dis
             await expect(a.getCardanoAddress(asset)).rejects.toBeInstanceOf(DemeterRateLimitError);
             now += duration - 1;
             await expect(b.getCardanoAddress(asset)).rejects.toMatchObject({ retryAfterMs: 1 });
-            expect(requests).toEqual(['/assets/8d18d786e92776c824607fd8e193ec535c79dc61ea2405ddf3b09fe3616263/addresses']);
+            expect(requests).toEqual([`/assets/${HandleClient.policyIds[HandleClientContext.PREVIEW][0]}616263/addresses`]);
             now++;
             respond = res => { res.end(JSON.stringify([{ address: 'addr_exact_owner' }])); };
             await expect(b.getCardanoAddress(asset)).resolves.toBe('addr_exact_owner');
-            expect(requests.slice(1)).toEqual(['/assets/f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a616263/addresses']);
+            expect(requests.slice(1)).toEqual([`/assets/${HandleClient.policyIds[HandleClientContext.PREVIEW][0]}616263/addresses`]);
         }
     } finally { clock.mockRestore(); }
 });
