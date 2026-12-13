@@ -49,10 +49,13 @@ function rememberHeaders(origin: string, headers: Headers, status: number, now: 
     // "wait" once the quota is exhausted or the request was refused.
     const exhausted = status === 429 || headers.get('x-ratelimit-remaining')?.trim() === '0' || headers.get('ratelimit-remaining')?.trim() === '0';
     if (!exhausted && status >= 200 && status < 300) return;
-    for (const name of ['x-ratelimit-reset-after', 'ratelimit-reset-after', 'ratelimit-reset']) {
+    for (const name of ['x-ratelimit-reset-after', 'ratelimit-reset-after']) {
         const s = seconds(headers.get(name));
         if (s !== null) remember(origin, s * 1000, now);
     }
+    // The IETF RateLimit-Reset is delta seconds, but some gateways send an epoch (seconds or ms).
+    const rateLimitReset = seconds(headers.get('ratelimit-reset'));
+    if (rateLimitReset !== null) remember(origin, rateLimitReset > 1e12 ? rateLimitReset - now : rateLimitReset > 1e9 ? rateLimitReset * 1000 - now : rateLimitReset * 1000, now);
     const reset = seconds(headers.get('x-ratelimit-reset'));
     if (exhausted && reset !== null) {
         // Epoch milliseconds, epoch seconds, or delta seconds, told apart by size.
@@ -60,14 +63,25 @@ function rememberHeaders(origin: string, headers: Headers, status: number, now: 
     }
 }
 
+/** Google `RetryInfo.retryDelay`: a `"8.25s"` string or a protobuf `{ seconds, nanos }` duration. */
+function retryInfoDelay(duration: unknown): number | null {
+    if (typeof duration === 'string') {
+        const match = /^(\d+(?:\.\d+)?)s$/.exec(duration);
+        return match ? Number(match[1]) * 1000 : null;
+    }
+    if (!duration || typeof duration !== 'object') return null;
+    const { seconds: sec = 0, nanos = 0 } = duration as { seconds?: string | number; nanos?: number };
+    const whole = Number(sec);
+    return Number.isSafeInteger(whole) && whole >= 0 && Number.isInteger(nanos) && nanos >= 0 && nanos < 1e9 ? whole * 1000 + nanos / 1e6 : null;
+}
+
 function rememberBody(origin: string, body: any, now: number): void {
-    if (typeof body?.retry_after === 'number') remember(origin, body.retry_after * 1000, now);
+    if (typeof body?.retry_after === 'number' || typeof body?.retry_after === 'string') remember(origin, Number(body.retry_after) * 1000, now);
     const details = body?.error?.details;
     if (Array.isArray(details)) {
         for (const detail of details) {
             if (typeof detail?.['@type'] === 'string' && detail['@type'].endsWith('/google.rpc.RetryInfo')) {
-                const duration = /^(\d+(?:\.\d+)?)s$/.exec(detail.retryDelay || '');
-                if (duration) remember(origin, Number(duration[1]) * 1000, now);
+                remember(origin, retryInfoDelay(detail.retryDelay), now);
             }
         }
     }
@@ -87,13 +101,18 @@ export async function demeterRequest<T>(origin: string, path: string, headers: H
     if (response.status >= 300 && response.status < 400) {
         throw new DemeterRequestError(`Demeter redirect refused (HTTP ${response.status})`, response.status);
     }
-    const text = await response.text();
+    let text: string;
+    try { text = await response.text(); } catch (error) {
+        const remaining = (blockedUntil.get(origin) ?? 0) - Date.now();
+        if (!response.ok && remaining > 0) throw new DemeterRateLimitError(remaining);
+        throw error;
+    }
     let body: any;
     try { body = JSON.parse(text); } catch { body = undefined; }
     rememberBody(origin, body, receivedAt);
     if (!response.ok) {
         const remaining = (blockedUntil.get(origin) ?? 0) - Date.now();
-        if (response.status === 429 && remaining > 0) throw new DemeterRateLimitError(remaining);
+        if (remaining > 0) throw new DemeterRateLimitError(remaining);
         const detail = errorBody(body);
         const reason = detail ? `: ${[detail.error, detail.message].filter(Boolean).join(' - ')}` : '';
         throw new DemeterRequestError(`Demeter request failed with HTTP ${response.status}${reason}`, response.status, detail);

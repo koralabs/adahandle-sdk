@@ -26,6 +26,6 @@ For server-side chain reads, create a Blockfrost-compatible REST port at Demeter
 
 - Networks: mainnet and preview only. Any other network (including preprod) throws at construction.
 - Lookups try the original Handle policy, then the DeMi policy. `getCardanoAddress` returns the Handle's holder address. BTC/ETH resolved addresses are not decoded from CIP-68 datums by this provider; use `KoraLabsProvider` for them.
-- Failures reject: `DemeterRequestError` (with `status`, e.g. 404 for a missing or burned Handle, and Blockfrost's error `body`), or `DemeterRateLimitError` (with `retryAfterMs`) when Demeter states a wait. A stated wait blocks that network for the whole process until it passes. Redirects are refused. The SDK does not retry.
+- Failures reject: `DemeterRequestError` (with `status`, e.g. 404 for a missing or burned Handle, and Blockfrost's error `body`), or `DemeterRateLimitError` (with `retryAfterMs`) when Demeter states a wait. A stated wait (on a 429 or any other failed response, including a busy 503) blocks that network for the whole process until it passes; header deadlines still apply if reading the body fails. Redirects are refused. The SDK does not retry.
 
 **Upgrading from 1.x?** 2.0 is a breaking release: `BlockfrostProvider` is now a deprecated alias of `DemeterProvider` and needs a Demeter key, not a Blockfrost project ID. See [MIGRATION.md](./MIGRATION.md).
