@@ -1,15 +1,25 @@
 import { IHandle } from '@koralabs/handles-public-api-interfaces';
 import { DemeterRequestError, demeterRequest } from './demeterRequest';
-import type { components } from '@blockfrost/openapi';
 
 import { HandleClient } from '../HandleClient.class';
 import { HandleClientProvider } from './HandleClientProvider.abstract.class';
 import { HEX, HandleClientContext } from '../../types';
 
+// Blockfrost-format asset and holder rows, as far as this provider reads them.
+type DemeterAsset = { quantity?: string; onchain_metadata?: unknown; metadata?: unknown } & Record<string, unknown>;
+type DemeterAssetAddresses = { address: string; quantity: string }[];
+
+// The CIP-25 and CIP-68 (222) metadata shapes exposed by the previous OpenAPI-based declaration.
+type NftMetadata<Text> = {
+    name: string;
+    image: Text;
+    description?: Text;
+    mediaType?: string;
+    files?: ({ name?: string; mediaType: string; src: string | string[] } & Record<string, unknown>)[];
+} & Record<string, unknown>;
+
 export type BlockfrostHandle =
-    | ((components['schemas']['onchain_metadata_cip25'] | components['schemas']['onchain_metadata_cip68_nft_222']) & {
-          address: string;
-      })
+    | ((NftMetadata<string | string[]> | NftMetadata<string>) & { address: string })
     | (Partial<IHandle> & { [key: string]: any });
 
 /** Demeter's Blockfrost-compatible REST API, for server-side use only. */
@@ -100,15 +110,15 @@ export class DemeterProvider extends HandleClientProvider<BlockfrostHandle> {
         throw missing;
     }
 
-    private async assetInfo(asset: string): Promise<components['schemas']['asset']> {
-        const data = await this.request<components['schemas']['asset']>(`/assets/${asset}`);
+    private async assetInfo(asset: string): Promise<DemeterAsset> {
+        const data = await this.request<DemeterAsset>(`/assets/${asset}`);
         if (String(data?.quantity) === '0') throw notFound();
         return data;
     }
 
     private async holder(asset: string): Promise<string> {
         // An NFT has at most one holder, so the first page (default count=100) is enough.
-        const addresses = await this.request<components['schemas']['asset_addresses']>(`/assets/${asset}/addresses`);
+        const addresses = await this.request<DemeterAssetAddresses>(`/assets/${asset}/addresses`);
         if (!Array.isArray(addresses)) throw new DemeterRequestError('Demeter returned an unexpected asset addresses response', 200);
         const held = addresses.find((entry) => typeof entry?.address === 'string' && entry.quantity !== '0');
         if (!held) throw notFound();
