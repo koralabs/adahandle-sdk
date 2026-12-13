@@ -17,6 +17,8 @@ const address = await client.provider().getCardanoAddress({ value: '64726f706361
 
 Provider methods take `{ value: hex }`, not a plain Handle name or a bare hex string. Pass the asset name as hex, with its existing CIP-68 label when applicable (for example `000de14064726f706361707461696e`). Do not prepend the policy ID or add a second label.
 
+`KoraLabsProvider` rejects HTTP, redirect, and decoding failures instead of returning them as Handle data. When the API supplies a wait the runtime can observe, a busy response and subsequent calls from any Handles provider instance reject with `HandlesRateLimitError.retryAfterMs` until the shared deadline. The SDK does not automatically retry or switch providers. A failed read does not prove a Handle is absent.
+
 ## Migrating from hosted Blockfrost to 2.0
 
 1. **Select the network explicitly.** This SDK supports `HandleClientContext.PREVIEW` and `HandleClientContext.MAINNET`. It does not support Preprod. Do not derive a network from a key prefix or silently fall back to another network.
