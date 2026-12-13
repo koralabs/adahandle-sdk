@@ -3,11 +3,18 @@ import { HEX, HandleClientContext, HandleClientOptions, Readable } from '../type
 import { KoraLabsProvider } from './providers/KoraLabsProvider.class';
 import { isHex } from '../utils/hex';
 
+const HANDLE_POLICY = 'f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a';
+const DEMI_POLICY = '6c32db33a422e0bc2cb535bb850b5a6e9a9572222056d6ddc9cbc26e';
+
 export class HandleClient<T = KoraLabsProvider> {
     private options: HandleClientOptions<T>;
+    /**
+     * Handle policies per network, original policy first, then the DeMi (decentralized minting) policy.
+     * Both networks use the same ids (see kora-labs-common `HANDLE_POLICIES`).
+     */
     static policyIds = {
-        [HandleClientContext.MAINNET]: ['f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a'],
-        [HandleClientContext.PREVIEW]: ['8d18d786e92776c824607fd8e193ec535c79dc61ea2405ddf3b09fe3']
+        [HandleClientContext.MAINNET]: [HANDLE_POLICY, DEMI_POLICY],
+        [HandleClientContext.PREVIEW]: [HANDLE_POLICY, DEMI_POLICY]
     };
 
     constructor(options: HandleClientOptions<T>) {

@@ -1,9 +1,17 @@
 import { IHandle, IPersonalization } from '@koralabs/handles-public-api-interfaces';
-import fetch from 'cross-fetch';
 
 import { HandleClient } from '../HandleClient.class';
 import { HandleClientProvider } from './HandleClientProvider.abstract.class';
+import { createProviderRequest } from './providerRequest';
 import { HEX, HandleClientContext } from '../../types';
+
+export class HandlesRateLimitError extends Error {
+    constructor(public readonly retryAfterMs: number) {
+        super(`Handles API rate limit: retry after ${retryAfterMs}ms`);
+    }
+}
+
+const request = createProviderRequest('Handles API', HandlesRateLimitError);
 
 /**
  * KoraLabsProvider class that extends HandleClientProvider and
@@ -35,6 +43,10 @@ export class KoraLabsProvider extends HandleClientProvider<IHandle> {
         headerKey && this.headers.append(this.API_KEY_NAME, headerKey);
     }
 
+    private request<T>(path: string, options?: Pick<RequestInit, 'method' | 'body'>): Promise<T> {
+        return request<T>(`${this.apiUrl}${path}`, { ...options, headers: this.headers });
+    }
+
     /**
      * Retrieves the Cardano address for a given handle.
      *
@@ -42,13 +54,7 @@ export class KoraLabsProvider extends HandleClientProvider<IHandle> {
      * @returns {Promise<string>} - A promise that resolves to the Cardano address.
      */
     getCardanoAddress = async (handle: HEX): Promise<string> => {
-        const name = HandleClient.getNormalizedName(handle);
-        const { resolved_addresses } = await this.__handleResponse<IHandle>(
-            fetch(`${this.apiUrl}/handles/${name.value}`, {
-                headers: this.headers
-            }),
-            name
-        );
+        const { resolved_addresses } = await this.getAllData(handle);
         return resolved_addresses.ada;
     };
 
@@ -59,13 +65,7 @@ export class KoraLabsProvider extends HandleClientProvider<IHandle> {
      * @returns {Promise<string|undefined>} - A promise that resolves to the Bitcoin address, or undefined if not found.
      */
     getBitcoinAddress = async (handle: HEX): Promise<string | undefined> => {
-        const name = HandleClient.getNormalizedName(handle);
-        const { resolved_addresses } = await this.__handleResponse<IHandle>(
-            fetch(`${this.apiUrl}/handles/${name.value}`, {
-                headers: this.headers
-            }),
-            name
-        );
+        const { resolved_addresses } = await this.getAllData(handle);
         return resolved_addresses?.btc;
     };
 
@@ -76,13 +76,7 @@ export class KoraLabsProvider extends HandleClientProvider<IHandle> {
      * @returns {Promise<string|undefined>} - A promise that resolves to the Ethereum address, or undefined if not found.
      */
     getEthereumAddress = async (handle: HEX): Promise<string | undefined> => {
-        const name = HandleClient.getNormalizedName(handle);
-        const { resolved_addresses } = await this.__handleResponse<IHandle>(
-            fetch(`${this.apiUrl}/handles/${name.value}`, {
-                headers: this.headers
-            }),
-            name
-        );
+        const { resolved_addresses } = await this.getAllData(handle);
         return resolved_addresses?.eth;
     };
 
@@ -94,12 +88,7 @@ export class KoraLabsProvider extends HandleClientProvider<IHandle> {
      */
     getAllData = async (handle: HEX): Promise<IHandle> => {
         const name = HandleClient.getNormalizedName(handle);
-        return this.__handleResponse<IHandle>(
-            fetch(`${this.apiUrl}/handles/${name.value}`, {
-                headers: this.headers
-            }),
-            name
-        );
+        return this.request<IHandle>(`/handles/${name.value}`);
     };
 
     /**
@@ -110,13 +99,7 @@ export class KoraLabsProvider extends HandleClientProvider<IHandle> {
      */
     getAllDataBatch = async (handles: HEX[]): Promise<IHandle[]> => {
         const names = handles.map((h) => HandleClient.getNormalizedName(h).value);
-        return this.__handleResponse<IHandle[]>(
-            fetch(`${this.apiUrl}/handles/list`, {
-                headers: this.headers,
-                method: 'POST',
-                body: JSON.stringify(names)
-            })
-        );
+        return this.request<IHandle[]>('/handles/list', { method: 'POST', body: JSON.stringify(names) });
     };
 
     /**
@@ -142,11 +125,6 @@ export class KoraLabsProvider extends HandleClientProvider<IHandle> {
      */
     getPersonalizedData = async (handle: HEX): Promise<IPersonalization> => {
         const name = HandleClient.getNormalizedName(handle);
-        return this.__handleResponse<IPersonalization>(
-            fetch(`${this.apiUrl}/handles/${name.value}/personalized`, {
-                headers: this.headers
-            }),
-            name
-        );
+        return this.request<IPersonalization>(`/handles/${name.value}/personalized`);
     };
 }

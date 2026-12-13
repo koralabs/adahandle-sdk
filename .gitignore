@@ -3,3 +3,5 @@ lib
 dist
 .env
 yarn-error.log
+demo/test-results/
+demo/playwright-report/
